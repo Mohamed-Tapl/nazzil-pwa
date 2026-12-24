@@ -53,6 +53,7 @@ class NazzilHTTPServer(ThreadingHTTPServer):
 
 class NazzilRequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
 
     def log_message(self, fmt: str, *args: Any) -> None:
         # Keep Termux terminal clean; only log errors unless NAZZIL_DEBUG=1
@@ -189,8 +190,8 @@ class NazzilRequestHandler(BaseHTTPRequestHandler):
             self.wfile.write(f"event: queue\ndata: {initial}\n\n".encode("utf-8"))
             self.wfile.flush()
 
-            while True:
-                messages = self.manager.events.pop_wait(buf, timeout=15.0)
+            while not self.manager._stop_event.is_set():
+                messages = self.manager.events.pop_wait(buf, timeout=5.0)
                 if not messages:
                     self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()
@@ -201,6 +202,7 @@ class NazzilRequestHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
+            self.close_connection = True
             self.manager.events.unsubscribe(buf)
 
     # -------------------- Static & Media Serving --------------------
@@ -225,9 +227,11 @@ class NazzilRequestHandler(BaseHTTPRequestHandler):
         ctype = EXTRA_MIME_TYPES.get(target.suffix.lower()) or (
             mimetypes.guess_type(str(target))[0] or "application/octet-stream"
         )
+        self.close_connection = True
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Connection", "close")
         if target.name in ("sw.js", "index.html", "manifest.json"):
             self.send_header("Cache-Control", "no-cache")
             if target.name == "sw.js":
@@ -322,10 +326,12 @@ class NazzilRequestHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, payload: dict[str, Any], status: HTTPStatus = HTTPStatus.OK) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -341,6 +347,16 @@ def main() -> None:
     parser.add_argument("--open", action="store_true", help="Open browser automatically on Termux")
     args = parser.parse_args()
 
+    wake_locked = False
+    if is_termux():
+        wl = shutil.which("termux-wake-lock")
+        if wl:
+            try:
+                subprocess.run([wl], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+                wake_locked = True
+            except Exception:
+                pass
+
     download_dir = Path(args.download_dir).expanduser() if args.download_dir else None
     manager = DownloadManager(download_dir=download_dir)
     server = NazzilHTTPServer((args.host, args.port), manager)
@@ -350,6 +366,8 @@ def main() -> None:
     print("  نزّل (Nazzil PWA) — جاهز للعمل!")
     print(f"  افتح المتصفح على:  {url}")
     print(f"  مجلد الحفظ:        {manager.get_download_dir()}")
+    if wake_locked:
+        print("  منع النوم (Wake-Lock): مفعّل للعمل في الخلفية")
     print("  لإيقاف الخادم اضغط Ctrl+C")
     print("=" * 52, flush=True)
 
@@ -377,6 +395,13 @@ def main() -> None:
     finally:
         manager.shutdown()
         server.server_close()
+        if wake_locked:
+            wu = shutil.which("termux-wake-unlock")
+            if wu:
+                try:
+                    subprocess.run([wu], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":

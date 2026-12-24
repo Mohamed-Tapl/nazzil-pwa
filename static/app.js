@@ -624,16 +624,26 @@
     });
   }
 
-  function connectSSE() {
+  function disconnectSSE() {
     if (state.sse) {
       try { state.sse.close(); } catch {}
+      state.sse = null;
     }
+  }
+
+  function connectSSE() {
+    disconnectSSE();
     const dot = $("connDot");
     const es = new EventSource("/api/events");
     state.sse = es;
 
     es.onopen = () => {
       dot.className = "conn-dot online";
+      const warn = $("envWarning");
+      if (warn && warn.dataset.offlineMsg === "1") {
+        warn.classList.add("hidden");
+        warn.dataset.offlineMsg = "0";
+      }
     };
 
     es.addEventListener("queue", (ev) => {
@@ -656,8 +666,24 @@
 
     es.onerror = () => {
       dot.className = "conn-dot offline";
+      const warn = $("envWarning");
+      if (warn && warn.classList.contains("hidden")) {
+        warn.textContent = "الخادم المحلي في Termux غير متصل حالياً. افتح Termux وتأكد أن أمر nazzil يعمل في الخلفية.";
+        warn.dataset.offlineMsg = "1";
+        warn.classList.remove("hidden");
+      }
     };
   }
+
+  window.addEventListener("pagehide", disconnectSSE);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      disconnectSSE();
+    } else {
+      connectSSE();
+      loadHealthAndSettings();
+    }
+  });
 
   function patchQueueItemProgress(item) {
     const card = document.querySelector(`[data-qid-card="${item.id}"]`);

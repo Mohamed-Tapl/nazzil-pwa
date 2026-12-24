@@ -302,6 +302,11 @@ class DownloadManager:
         self._active_proc: subprocess.Popen[str] | None = None
         self._active_item_id: str | None = None
         self._cancel_requested_id: str | None = None
+        self._env_cache_lock = threading.Lock()
+        self._yt_dlp_cmd_cache: list[str] | None = None
+        self._yt_dlp_version_cache: str | None = None
+        self._ffmpeg_cache: bool | None = None
+        self._env_checked_at: float = 0.0
 
         self.settings: dict[str, Any] = {
             "download_dir": str((download_dir or default_download_dir()).expanduser()),
@@ -314,6 +319,9 @@ class DownloadManager:
         self._load_settings()
         self._ensure_download_dir()
         self._load_state()
+
+        # Warm tool detection in background so startup and /api/health are instant
+        threading.Thread(target=self._refresh_env_cache, daemon=True).start()
 
         # Single dedicated worker thread => guarantees strictly 1 download at a time
         self._worker_thread = threading.Thread(
@@ -416,7 +424,7 @@ class DownloadManager:
 
     # -------------------- Environment --------------------
 
-    def get_environment_status(self) -> dict[str, Any]:
+    def _refresh_env_cache(self) -> None:
         yt_cmd = find_yt_dlp_cmd()
         yt_version = None
         if yt_cmd:
@@ -426,7 +434,27 @@ class DownloadManager:
                     yt_version = res.stdout.strip()
             except Exception:
                 pass
-        ffmpeg_path = shutil.which("ffmpeg")
+        ffmpeg_ok = bool(shutil.which("ffmpeg"))
+        with self._env_cache_lock:
+            self._yt_dlp_cmd_cache = yt_cmd
+            self._yt_dlp_version_cache = yt_version
+            self._ffmpeg_cache = ffmpeg_ok
+            self._env_checked_at = time.monotonic()
+
+    def get_environment_status(self) -> dict[str, Any]:
+        with self._env_cache_lock:
+            yt_cmd = self._yt_dlp_cmd_cache
+            yt_version = self._yt_dlp_version_cache
+            ffmpeg_ok = self._ffmpeg_cache
+            stale = (time.monotonic() - self._env_checked_at) > 300.0
+
+        if ffmpeg_ok is None:
+            # Fast non-blocking fallback before background probe completes
+            yt_cmd = [shutil.which("yt-dlp")] if shutil.which("yt-dlp") else None
+            ffmpeg_ok = bool(shutil.which("ffmpeg"))
+        if stale:
+            threading.Thread(target=self._refresh_env_cache, daemon=True).start()
+
         with self._lock:
             active = sum(1 for i in self._queue if i.status in ("downloading", "merging"))
             waiting = sum(1 for i in self._queue if i.status == "queued")
@@ -436,7 +464,7 @@ class DownloadManager:
             "ok": bool(yt_cmd),
             "yt_dlp_available": bool(yt_cmd),
             "yt_dlp_version": yt_version,
-            "ffmpeg_available": bool(ffmpeg_path),
+            "ffmpeg_available": bool(ffmpeg_ok),
             "termux": is_termux(),
             "download_dir": str(self.get_download_dir()),
             "queue_paused": self._paused,
