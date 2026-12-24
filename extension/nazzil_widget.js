@@ -1,4 +1,6 @@
-/* Nazzil In-Page Floating Downloader Widget (Shadow DOM, Mobile-First Arabic RTL) */
+/* Nazzil In-Page Floating Downloader Widget
+ * 100% Pure DOM (Zero innerHTML) — Immune to YouTube TrustedTypes & strict CSP
+ */
 (() => {
   "use strict";
 
@@ -31,6 +33,43 @@
     "streamable.com",
   ];
 
+  // Safe pure-DOM hyperscript builder (never uses innerHTML -> passes YouTube TrustedTypes CSP)
+  function h(tag, attrs, ...children) {
+    const el = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v === null || v === undefined || v === false) continue;
+        if (k === "className") {
+          el.className = String(v);
+        } else if (k === "style" && typeof v === "object") {
+          Object.assign(el.style, v);
+        } else if (k.startsWith("on") && typeof v === "function") {
+          el.addEventListener(k.slice(2).toLowerCase(), v);
+        } else if (v === true) {
+          el.setAttribute(k, "");
+        } else {
+          el.setAttribute(k, String(v));
+        }
+      }
+    }
+    const append = (child) => {
+      if (child === null || child === undefined || child === false) return;
+      if (Array.isArray(child)) {
+        child.forEach(append);
+      } else if (child instanceof Node) {
+        el.appendChild(child);
+      } else {
+        el.appendChild(document.createTextNode(String(child)));
+      }
+    };
+    children.forEach(append);
+    return el;
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
   function apiCall(method, path, body) {
     if (typeof window.__NAZZIL_TRANSPORT__ === "function") {
       return window.__NAZZIL_TRANSPORT__(method, path, body);
@@ -46,25 +85,16 @@
     });
   }
 
-  function esc(str) {
-    return String(str ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-  }
-
   function isKnownVideoSite() {
-    const h = window.location.hostname.toLowerCase();
-    return KNOWN_VIDEO_HOSTS.some((d) => h === d || h.endsWith("." + d));
+    const hn = window.location.hostname.toLowerCase();
+    return KNOWN_VIDEO_HOSTS.some((d) => hn === d || hn.endsWith("." + d));
   }
 
   function pageHasMediaElement() {
     const vids = document.querySelectorAll("video");
     for (const v of vids) {
       if (v.src || v.currentSrc || v.querySelector("source")) return true;
-      if (v.videoWidth > 120 || v.clientWidth > 150) return true;
+      if (v.videoWidth > 100 || v.clientWidth > 120) return true;
     }
     return false;
   }
@@ -72,9 +102,9 @@
   function isFeedOnlyUrl(urlStr) {
     try {
       const u = new URL(urlStr);
-      const h = u.hostname.toLowerCase();
+      const hn = u.hostname.toLowerCase();
       const p = u.pathname.replace(/\/+$/, "") || "/";
-      if (h.includes("youtube.com")) {
+      if (hn.includes("youtube.com")) {
         if (p === "/" || p === "/feed/subscriptions" || p === "/feed/trending" || p === "/results") {
           return !u.searchParams.has("v") && !u.searchParams.has("list");
         }
@@ -109,6 +139,7 @@
 
   let hostEl = null;
   let shadow = null;
+  let refs = {};
 
   const STYLES = `
     :host {
@@ -122,12 +153,12 @@
     }
     .fab-wrap {
       position: fixed;
-      bottom: 76px;
+      bottom: 72px;
       left: 14px;
       z-index: 2147483645;
       display: flex;
       align-items: center;
-      gap: 5px;
+      gap: 6px;
       direction: rtl;
     }
     .fab-wrap.hidden {
@@ -137,27 +168,26 @@
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      height: 44px;
-      padding: 0 15px;
+      height: 46px;
+      padding: 0 16px;
       border-radius: 999px;
-      border: 1px solid rgba(255,255,255,0.18);
+      border: 1.5px solid rgba(255,255,255,0.24);
       background: #0d9488;
       color: #ffffff;
-      font-size: 14px;
-      font-weight: 700;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.32);
+      font-size: 14.5px;
+      font-weight: 800;
+      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.4);
       cursor: pointer;
-      transition: transform 0.14s ease, background 0.16s ease;
     }
     .fab-btn:active {
       transform: scale(0.95);
     }
     .fab-close {
-      width: 26px;
-      height: 26px;
+      width: 28px;
+      height: 28px;
       border-radius: 50%;
-      border: 1px solid rgba(255,255,255,0.16);
-      background: rgba(20, 24, 28, 0.82);
+      border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(20, 24, 28, 0.86);
       color: #d5dce0;
       font-size: 12px;
       display: grid;
@@ -167,7 +197,7 @@
     .backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(8, 10, 12, 0.62);
+      background: rgba(8, 10, 12, 0.65);
       backdrop-filter: blur(4px);
       -webkit-backdrop-filter: blur(4px);
       z-index: 2147483646;
@@ -181,13 +211,13 @@
     .sheet {
       width: 100%;
       max-width: 560px;
-      max-height: 86dvh;
+      max-height: 86vh;
       background: #171a1d;
       color: #f2f4f6;
       border-top-left-radius: 22px;
       border-top-right-radius: 22px;
       border: 1px solid #2b3137;
-      box-shadow: 0 -10px 34px rgba(0,0,0,0.5);
+      box-shadow: 0 -10px 34px rgba(0,0,0,0.55);
       display: flex;
       flex-direction: column;
       overflow: hidden;
@@ -209,15 +239,15 @@
       gap: 9px;
     }
     .brand-icon {
-      width: 30px;
-      height: 30px;
+      width: 32px;
+      height: 32px;
       border-radius: 9px;
       background: #0d9488;
       color: #fff;
       display: grid;
       place-items: center;
       font-weight: 800;
-      font-size: 15px;
+      font-size: 16px;
     }
     .brand-title {
       font-size: 15px;
@@ -230,7 +260,7 @@
       gap: 5px;
       font-size: 11px;
       color: #a3adb5;
-      margin-top: 1px;
+      margin-top: 2px;
     }
     .dot {
       width: 8px;
@@ -271,20 +301,14 @@
       cursor: pointer;
     }
     .sheet-body {
-      padding: 14px 16px 20px;
+      padding: 14px 16px 22px;
       overflow-y: auto;
       display: flex;
       flex-direction: column;
       gap: 12px;
     }
-    .url-row {
-      display: flex;
-      gap: 7px;
-      align-items: center;
-    }
     .url-input {
-      flex: 1;
-      min-width: 0;
+      width: 100%;
       height: 38px;
       padding: 0 11px;
       border-radius: 10px;
@@ -314,7 +338,7 @@
       gap: 8px;
     }
     .q-fast {
-      padding: 10px 11px;
+      padding: 11px 12px;
       border-radius: 11px;
       border: 1px solid #2e353c;
       background: #21262b;
@@ -326,13 +350,12 @@
       justify-content: space-between;
       font-size: 13px;
       font-weight: 700;
-      transition: border-color 0.14s ease, background 0.14s ease;
     }
-    .q-fast:hover, .q-fast:active {
+    .q-fast:active {
       border-color: #14b8a6;
-      background: rgba(20, 184, 166, 0.14);
+      background: rgba(20, 184, 166, 0.16);
     }
-    .q-fast span.badge {
+    .badge {
       font-size: 11px;
       padding: 2px 7px;
       border-radius: 6px;
@@ -341,7 +364,7 @@
       direction: ltr;
     }
     .btn {
-      min-height: 42px;
+      min-height: 43px;
       padding: 0 14px;
       border-radius: 11px;
       border: 1px solid transparent;
@@ -371,7 +394,7 @@
       padding: 10px 12px;
       border-radius: 10px;
       font-size: 12.5px;
-      line-height: 1.5;
+      line-height: 1.55;
     }
     .alert-err {
       background: rgba(239, 68, 68, 0.15);
@@ -448,7 +471,7 @@
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
-      max-height: 115px;
+      max-height: 120px;
       overflow-y: auto;
     }
     .chip {
@@ -505,69 +528,134 @@
   `;
 
   function ensureMounted() {
-    if (state.mounted && hostEl && document.documentElement.contains(hostEl)) return;
-    hostEl = document.createElement("div");
-    hostEl.id = "nazzil-ext-root";
+    if (state.mounted && hostEl && document.documentElement && document.documentElement.contains(hostEl)) {
+      return;
+    }
+    if (!document.documentElement) return;
+
+    hostEl = h("div", { id: "nazzil-ext-root" });
     shadow = hostEl.attachShadow({ mode: "open" });
-    shadow.innerHTML = `
-      <style>${STYLES}</style>
-      <div id="fabWrap" class="fab-wrap hidden">
-        <button id="fabBtn" class="fab-btn" type="button" title="تنزيل عبر تطبيق نزّل">
-          <span id="fabLabel">⬇ نزّل</span>
-        </button>
-        <button id="fabHideBtn" class="fab-close" type="button" title="إخفاء الزر في هذه الصفحة">✕</button>
-      </div>
-      <div id="backdrop" class="backdrop hidden">
-        <div class="sheet" role="dialog" aria-label="نزّل — التنزيل السريع">
-          <div class="sheet-head">
-            <div class="brand">
-              <div class="brand-icon">⬇</div>
-              <div>
-                <p class="brand-title">نزّل — التنزيل السريع</p>
-                <div class="status-pill">
-                  <span id="connDot" class="dot"></span>
-                  <span id="connText">جاري فحص Termux...</span>
-                </div>
-              </div>
-            </div>
-            <div class="head-actions">
-              <a class="mini-link" href="${BASE_URL}" target="_blank" rel="noopener">فتح التطبيق</a>
-              <button id="closeSheetBtn" class="close-btn" type="button">✕</button>
-            </div>
-          </div>
-          <div id="sheetBody" class="sheet-body"></div>
-        </div>
-      </div>
-    `;
+
+    const fabLabel = h("span", null, "⬇ نزّل");
+    const fabBtn = h(
+      "button",
+      { className: "fab-btn", type: "button", title: "تنزيل عبر تطبيق نزّل", onClick: () => openDrawer() },
+      fabLabel
+    );
+    const fabHideBtn = h(
+      "button",
+      {
+        className: "fab-close",
+        type: "button",
+        title: "إخفاء الزر في هذه الصفحة",
+        onClick: (e) => {
+          e.stopPropagation();
+          state.dismissedForUrl = window.location.href;
+          updateFabVisibility();
+        },
+      },
+      "✕"
+    );
+    const fabWrap = h("div", { className: "fab-wrap hidden" }, fabBtn, fabHideBtn);
+
+    const connDot = h("span", { className: "dot" });
+    const connText = h("span", null, "جاري فحص Termux...");
+    const sheetBody = h("div", { className: "sheet-body" });
+
+    const backdrop = h(
+      "div",
+      {
+        className: "backdrop hidden",
+        onClick: (e) => {
+          if (e.target === backdrop) closeDrawer();
+        },
+      },
+      h(
+        "div",
+        { className: "sheet", role: "dialog", "aria-label": "نزّل — التنزيل السريع" },
+        h(
+          "div",
+          { className: "sheet-head" },
+          h(
+            "div",
+            { className: "brand" },
+            h("div", { className: "brand-icon" }, "⬇"),
+            h(
+              "div",
+              null,
+              h("p", { className: "brand-title" }, "نزّل — التنزيل السريع"),
+              h("div", { className: "status-pill" }, connDot, connText)
+            )
+          ),
+          h(
+            "div",
+            { className: "head-actions" },
+            h("a", { className: "mini-link", href: BASE_URL, target: "_blank", rel: "noopener" }, "فتح التطبيق"),
+            h("button", { className: "close-btn", type: "button", onClick: () => closeDrawer() }, "✕")
+          )
+        ),
+        sheetBody
+      )
+    );
+
+    shadow.appendChild(h("style", null, STYLES));
+    shadow.appendChild(fabWrap);
+    shadow.appendChild(backdrop);
+
+    refs = { fabWrap, fabLabel, connDot, connText, sheetBody, backdrop, liveProgSlot: null };
     document.documentElement.appendChild(hostEl);
     state.mounted = true;
-
-    shadow.getElementById("fabBtn").addEventListener("click", () => openDrawer());
-    shadow.getElementById("fabHideBtn").addEventListener("click", (e) => {
-      e.stopPropagation();
-      state.dismissedForUrl = window.location.href;
-      updateFabVisibility();
-    });
-    shadow.getElementById("closeSheetBtn").addEventListener("click", () => closeDrawer());
-    shadow.getElementById("backdrop").addEventListener("click", (e) => {
-      if (e.target.id === "backdrop") closeDrawer();
-    });
   }
 
   function updateFabVisibility() {
     ensureMounted();
-    const wrap = shadow.getElementById("fabWrap");
+    if (!refs.fabWrap) return;
     const shouldShow =
       state.dismissedForUrl !== window.location.href &&
       (isKnownVideoSite() || pageHasMediaElement() || Boolean(state.activeSummary));
-    wrap.classList.toggle("hidden", !shouldShow);
+    refs.fabWrap.classList.toggle("hidden", !shouldShow);
 
-    const lbl = shadow.getElementById("fabLabel");
     if (state.activeSummary) {
-      lbl.textContent = `⬇ ${state.activeSummary.pct}%${state.activeSummary.waiting ? ` (+${state.activeSummary.waiting})` : ""}`;
+      refs.fabLabel.textContent = `⬇ ${state.activeSummary.pct}%${
+        state.activeSummary.waiting ? ` (+${state.activeSummary.waiting})` : ""
+      }`;
     } else {
-      lbl.textContent = "⬇ نزّل";
+      refs.fabLabel.textContent = "⬇ نزّل";
     }
+  }
+
+  function buildActiveProgressNode() {
+    if (!state.activeSummary) return null;
+    const a = state.activeSummary;
+    return h(
+      "div",
+      { className: "prog-card" },
+      h(
+        "div",
+        { style: { display: "flex", justifyContent: "space-between", gap: "8px", fontWeight: "700" } },
+        h(
+          "span",
+          { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
+          a.title
+        ),
+        h("span", { dir: "ltr" }, `${a.pct}%`)
+      ),
+      h(
+        "div",
+        {
+          style: {
+            display: "flex",
+            justifyContent: "space-between",
+            color: "#9da7b0",
+            marginTop: "3px",
+            fontSize: "11px",
+          },
+        },
+        h("span", null, `${a.phase}${a.waiting ? ` • بالانتظار: ${a.waiting}` : ""}`),
+        h("span", { dir: "ltr" }, a.speed || "")
+      ),
+      h("div", { className: "prog-bar" }, h("div", { className: "prog-fill", style: { width: `${a.pct}%` } }))
+    );
   }
 
   async function checkServerAndQueue() {
@@ -604,9 +692,10 @@
     }
     updateHeaderStatus();
     updateFabVisibility();
-    if (state.drawerOpen) {
-      const progSlot = shadow && shadow.getElementById("liveProgSlot");
-      if (progSlot) progSlot.innerHTML = renderActiveProgressHtml();
+    if (state.drawerOpen && refs.liveProgSlot) {
+      clearNode(refs.liveProgSlot);
+      const node = buildActiveProgressNode();
+      if (node) refs.liveProgSlot.appendChild(node);
     }
   }
 
@@ -617,11 +706,9 @@
   }
 
   function updateHeaderStatus() {
-    if (!shadow) return;
-    const dot = shadow.getElementById("connDot");
-    const txt = shadow.getElementById("connText");
-    dot.classList.toggle("ok", state.online);
-    txt.textContent = state.online ? "متصل بمحرك Termux" : "غير متصل — شغّل nazzil في Termux";
+    if (!refs.connDot) return;
+    refs.connDot.classList.toggle("ok", state.online);
+    refs.connText.textContent = state.online ? "متصل بمحرك Termux" : "غير متصل — شغّل nazzil في Termux";
   }
 
   function currentTargetUrl() {
@@ -638,32 +725,14 @@
       state.toast = "";
     }
     state.drawerOpen = true;
-    shadow.getElementById("backdrop").classList.remove("hidden");
+    refs.backdrop.classList.remove("hidden");
     renderDrawerBody();
     checkServerAndQueue();
   }
 
   function closeDrawer() {
     state.drawerOpen = false;
-    if (shadow) shadow.getElementById("backdrop").classList.add("hidden");
-  }
-
-  function renderActiveProgressHtml() {
-    if (!state.activeSummary) return "";
-    const a = state.activeSummary;
-    return `
-      <div class="prog-card">
-        <div style="display:flex;justify-content:space-between;gap:8px;font-weight:700;">
-          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.title)}</span>
-          <span dir="ltr">${a.pct}%</span>
-        </div>
-        <div style="display:flex;justify-content:space-between;color:#9da7b0;margin-top:3px;font-size:11px;">
-          <span>${esc(a.phase)}${a.waiting ? ` • بالانتظار: ${a.waiting}` : ""}</span>
-          <span dir="ltr">${esc(a.speed)}</span>
-        </div>
-        <div class="prog-bar"><div class="prog-fill" style="width:${a.pct}%"></div></div>
-      </div>
-    `;
+    if (refs.backdrop) refs.backdrop.classList.add("hidden");
   }
 
   async function quickEnqueue(quality, qualityLabel) {
@@ -795,229 +864,302 @@
     }
   }
 
+  function buildInspectBox() {
+    const m = state.media;
+    if (!m) return null;
+
+    const qualButtons = (m.qualities || []).map((q) =>
+      h(
+        "button",
+        {
+          type: "button",
+          className: `qual-item ${q.id === state.selectedQuality ? "sel" : ""}`,
+          onClick: () => {
+            state.selectedQuality = q.id;
+            state.selectedQualityLabel = q.label;
+            renderDrawerBody();
+          },
+        },
+        h("div", { style: { fontWeight: "700" } }, `${q.badge} — ${q.label}`),
+        q.size_text
+          ? h("div", { dir: "ltr", style: { color: "#9ba6af", fontSize: "11px", marginTop: "2px" } }, `~ ${q.size_text}`)
+          : null
+      )
+    );
+
+    const subs = m.subtitles || [];
+    const subModes = [
+      ["none", "بدون"],
+      ["separate", "ملف SRT"],
+      ["embed", "دمج"],
+      ["only", "ترجمة فقط"],
+    ];
+
+    const plSwitch = m.has_playlist_option
+      ? h(
+          "div",
+          {
+            className: "alert alert-info",
+            style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" },
+          },
+          h("span", null, "هذا الفيديو داخل قائمة تشغيل"),
+          h(
+            "button",
+            { type: "button", className: "mini-link", onClick: () => inspectCurrent("playlist") },
+            "جلب القائمة كاملة (1×1)"
+          )
+        )
+      : null;
+
+    const plSection =
+      m.type === "playlist"
+        ? h(
+            "div",
+            null,
+            h(
+              "div",
+              { className: "sec-label" },
+              h("span", null, `فيديوهات القائمة (${state.selectedPlaylist.size}/${(m.entries || []).length}) — تنزيل 1×1`),
+              h(
+                "span",
+                { style: { display: "flex", gap: "6px" } },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "mini-link",
+                    style: { height: "26px" },
+                    onClick: () => {
+                      state.selectedPlaylist = new Set((m.entries || []).map((e) => e.index));
+                      renderDrawerBody();
+                    },
+                  },
+                  "الكل"
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "mini-link",
+                    style: { height: "26px" },
+                    onClick: () => {
+                      state.selectedPlaylist.clear();
+                      renderDrawerBody();
+                    },
+                  },
+                  "إلغاء"
+                )
+              )
+            ),
+            h(
+              "div",
+              { className: "pl-list" },
+              (m.entries || []).map((entry) => {
+                const cb = h("input", {
+                  type: "checkbox",
+                  onChange: () => {
+                    if (cb.checked) state.selectedPlaylist.add(entry.index);
+                    else state.selectedPlaylist.delete(entry.index);
+                    renderDrawerBody();
+                  },
+                });
+                cb.checked = state.selectedPlaylist.has(entry.index);
+                return h(
+                  "label",
+                  { className: "pl-row" },
+                  cb,
+                  h("span", { dir: "ltr", style: { color: "#8b96a0" } }, `#${entry.index}`),
+                  h(
+                    "span",
+                    { style: { flex: "1", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
+                    entry.title
+                  )
+                );
+              })
+            )
+          )
+        : null;
+
+    const startLabel =
+      m.type === "playlist"
+        ? `تنزيل ${state.selectedPlaylist.size} فيديو (واحداً تلو الآخر 1×1)`
+        : state.subMode === "only"
+        ? "تنزيل ملف الترجمة الآن"
+        : "ابدأ التنزيل بهذه الإعدادات";
+
+    return h(
+      "div",
+      { className: "inspect-box" },
+      h("p", { className: "media-title" }, m.title),
+      plSwitch,
+      plSection,
+      h("div", null, h("div", { className: "sec-label" }, h("span", null, "اختر الجودة المتاحة")), h("div", { className: "qual-grid" }, qualButtons)),
+      h(
+        "div",
+        null,
+        h("div", { className: "sec-label" }, h("span", null, `الترجمة (${subs.length} متاحة)`)),
+        h(
+          "div",
+          { className: "seg-row" },
+          subModes.map(([modeKey, modeLabel]) =>
+            h(
+              "button",
+              {
+                type: "button",
+                className: `seg ${state.subMode === modeKey ? "sel" : ""}`,
+                onClick: () => {
+                  state.subMode = modeKey;
+                  if (state.subMode !== "none" && state.selectedSubs.size === 0 && subs.length) {
+                    const ar = subs.find((s) => s.code === "ar" || s.code.startsWith("ar-"));
+                    const pick = ar || subs[0];
+                    state.selectedSubs.add(`${pick.code}|${pick.auto ? "1" : "0"}`);
+                  }
+                  renderDrawerBody();
+                },
+              },
+              modeLabel
+            )
+          )
+        ),
+        state.subMode !== "none"
+          ? h(
+              "div",
+              { style: { marginTop: "8px" } },
+              subs.length
+                ? h(
+                    "div",
+                    { className: "chips" },
+                    subs.map((s) => {
+                      const key = `${s.code}|${s.auto ? "1" : "0"}`;
+                      return h(
+                        "button",
+                        {
+                          type: "button",
+                          className: `chip ${state.selectedSubs.has(key) ? "sel" : ""}`,
+                          onClick: () => {
+                            if (state.selectedSubs.has(key)) state.selectedSubs.delete(key);
+                            else state.selectedSubs.add(key);
+                            renderDrawerBody();
+                          },
+                        },
+                        `${s.label} (${s.auto ? "تلقائية" : "أصلية"})`
+                      );
+                    })
+                  )
+                : h("div", { style: { fontSize: "12px", color: "#9ba6af" } }, "لا توجد ترجمات لهذا الفيديو.")
+            )
+          : null
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-primary",
+          disabled: state.submitting,
+          onClick: submitInspectedDownload,
+        },
+        startLabel
+      )
+    );
+  }
+
   function renderDrawerBody() {
-    if (!shadow) return;
-    const body = shadow.getElementById("sheetBody");
+    if (!refs.sheetBody) return;
+    clearNode(refs.sheetBody);
+
     const targetUrl = currentTargetUrl();
     const onFeed = isFeedOnlyUrl(targetUrl);
 
-    let inspectHtml = "";
-    if (state.media) {
-      const m = state.media;
-      const qualsHtml = (m.qualities || [])
-        .map(
-          (q) => `
-          <button type="button" class="qual-item ${q.id === state.selectedQuality ? "sel" : ""}" data-qid="${esc(q.id)}" data-qlabel="${esc(q.label)}">
-            <div style="font-weight:700;">${esc(q.badge)} — ${esc(q.label)}</div>
-            ${q.size_text ? `<div style="color:#9ba6af;font-size:11px;margin-top:2px;" dir="ltr">~ ${esc(q.size_text)}</div>` : ""}
-          </button>
-        `
+    const liveProgSlot = h("div");
+    const progNode = buildActiveProgressNode();
+    if (progNode) liveProgSlot.appendChild(progNode);
+    refs.liveProgSlot = liveProgSlot;
+
+    const urlInp = h("input", {
+      className: "url-input",
+      type: "url",
+      value: onFeed ? state.customUrl : targetUrl,
+      placeholder: "رابط الفيديو أو قائمة التشغيل...",
+      onInput: () => {
+        state.customUrl = urlInp.value.trim();
+      },
+    });
+
+    const fastPresets = [
+      ["1080", "Full HD (1080p)", "Full HD", "1080p"],
+      ["2160", "4K Ultra HD (2160p)", "جودة فائقة", "4K"],
+      ["720", "HD (720p)", "جودة متوسطة", "720p"],
+      ["audio_mp3", "صوت فقط (MP3)", "صوت فقط", "MP3"],
+    ];
+
+    const children = [
+      liveProgSlot,
+      !state.online
+        ? h(
+            "div",
+            { className: "alert alert-err" },
+            "محرك نزّل غير متصل حالياً. افتح تطبيق Termux واكتب nazzil ثم ارجع لهذه الصفحة."
+          )
+        : null,
+      onFeed
+        ? h(
+            "div",
+            { className: "alert alert-info" },
+            "أنت في الصفحة الرئيسية؛ افتح أي فيديو أو قائمة تشغيل للتنزيل بضغطة واحدة، أو الصق رابطاً بالأسفل:"
+          )
+        : null,
+      state.error ? h("div", { className: "alert alert-err" }, state.error) : null,
+      state.toast ? h("div", { className: "alert alert-ok" }, state.toast) : null,
+      urlInp,
+      h(
+        "div",
+        null,
+        h("div", { className: "sec-label" }, h("span", null, "تنزيل فوري بضغطة واحدة")),
+        h(
+          "div",
+          { className: "quick-grid" },
+          fastPresets.map(([qid, qLabel, titleTxt, badgeTxt]) =>
+            h(
+              "button",
+              {
+                type: "button",
+                className: "q-fast",
+                disabled: state.submitting,
+                onClick: () => quickEnqueue(qid, qLabel),
+              },
+              h("span", null, titleTxt),
+              h("span", { className: "badge" }, badgeTxt)
+            )
+          )
         )
-        .join("");
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-secondary",
+          disabled: state.inspecting,
+          onClick: () => inspectCurrent("auto"),
+        },
+        state.inspecting ? "جاري فحص الجودات والترجمات..." : "فحص كل الجودات + الترجمة + قوائم التشغيل"
+      ),
+      buildInspectBox(),
+    ];
 
-      const subs = m.subtitles || [];
-      const chipsHtml = subs
-        .map((s) => {
-          const key = `${s.code}|${s.auto ? "1" : "0"}`;
-          return `<button type="button" class="chip ${state.selectedSubs.has(key) ? "sel" : ""}" data-sub="${esc(key)}">${esc(s.label)} (${s.auto ? "تلقائية" : "أصلية"})</button>`;
-        })
-        .join("");
-
-      const plSwitch = m.has_playlist_option
-        ? `<div class="alert alert-info" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-             <span>هذا الفيديو داخل قائمة تشغيل</span>
-             <button id="fetchPlBtn" type="button" class="mini-link">جلب القائمة كاملة (1×1)</button>
-           </div>`
-        : "";
-
-      const plListHtml =
-        m.type === "playlist"
-          ? `
-            <div>
-              <div class="sec-label">
-                <span>فيديوهات القائمة (${state.selectedPlaylist.size}/${(m.entries || []).length}) — تنزيل 1×1</span>
-                <span style="display:flex;gap:6px;">
-                  <button id="plAllBtn" type="button" class="mini-link" style="height:26px;">الكل</button>
-                  <button id="plNoneBtn" type="button" class="mini-link" style="height:26px;">إلغاء</button>
-                </span>
-              </div>
-              <div class="pl-list">
-                ${(m.entries || [])
-                  .map(
-                    (e) => `
-                  <label class="pl-row">
-                    <input type="checkbox" data-pl="${e.index}" ${state.selectedPlaylist.has(e.index) ? "checked" : ""} />
-                    <span dir="ltr" style="color:#8b96a0;">#${e.index}</span>
-                    <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(e.title)}</span>
-                  </label>`
-                  )
-                  .join("")}
-              </div>
-            </div>
-          `
-          : "";
-
-      inspectHtml = `
-        <div class="inspect-box">
-          <p class="media-title">${esc(m.title)}</p>
-          ${plSwitch}
-          ${plListHtml}
-          <div>
-            <div class="sec-label"><span>اختر الجودة المتاحة</span></div>
-            <div class="qual-grid">${qualsHtml}</div>
-          </div>
-          <div>
-            <div class="sec-label"><span>الترجمة (${subs.length} متاحة)</span></div>
-            <div class="seg-row">
-              <button type="button" class="seg ${state.subMode === "none" ? "sel" : ""}" data-sm="none">بدون</button>
-              <button type="button" class="seg ${state.subMode === "separate" ? "sel" : ""}" data-sm="separate">ملف SRT</button>
-              <button type="button" class="seg ${state.subMode === "embed" ? "sel" : ""}" data-sm="embed">دمج</button>
-              <button type="button" class="seg ${state.subMode === "only" ? "sel" : ""}" data-sm="only">ترجمة فقط</button>
-            </div>
-            ${
-              state.subMode !== "none"
-                ? `<div style="margin-top:8px;">${
-                    chipsHtml ? `<div class="chips">${chipsHtml}</div>` : `<div style="font-size:12px;color:#9ba6af;">لا توجد ترجمات لهذا الفيديو.</div>`
-                  }</div>`
-                : ""
-            }
-          </div>
-          <button id="startCustomDlBtn" type="button" class="btn btn-primary" ${state.submitting ? "disabled" : ""}>
-            ${
-              m.type === "playlist"
-                ? `تنزيل ${state.selectedPlaylist.size} فيديو (واحداً تلو الآخر 1×1)`
-                : state.subMode === "only"
-                ? "تنزيل ملف الترجمة الآن"
-                : "ابدأ التنزيل بهذه الإعدادات"
-            }
-          </button>
-        </div>
-      `;
-    }
-
-    body.innerHTML = `
-      <div id="liveProgSlot">${renderActiveProgressHtml()}</div>
-
-      ${
-        !state.online
-          ? `<div class="alert alert-err">محرك نزّل غير متصل حالياً. افتح تطبيق <strong>Termux</strong> واكتب <code>nazzil</code> ثم ارجع لهذه الصفحة.</div>`
-          : ""
-      }
-      ${
-        onFeed
-          ? `<div class="alert alert-info">أنت في الصفحة الرئيسية؛ افتح أي فيديو أو قائمة تشغيل للتنزيل بضغطة واحدة، أو الصق رابطاً بالأسفل:</div>`
-          : ""
-      }
-      ${state.error ? `<div class="alert alert-err">${esc(state.error)}</div>` : ""}
-      ${state.toast ? `<div class="alert alert-ok">${esc(state.toast)}</div>` : ""}
-
-      <div class="url-row">
-        <input id="customUrlInput" class="url-input" type="url" value="${esc(onFeed ? state.customUrl : targetUrl)}" placeholder="رابط الفيديو أو قائمة التشغيل..." />
-      </div>
-
-      <div>
-        <div class="sec-label"><span>تنزيل فوري بضغطة واحدة</span></div>
-        <div class="quick-grid">
-          <button type="button" class="q-fast" data-fast="1080" data-flabel="Full HD (1080p)" ${state.submitting ? "disabled" : ""}>
-            <span>Full HD</span><span class="badge">1080p</span>
-          </button>
-          <button type="button" class="q-fast" data-fast="2160" data-flabel="4K Ultra HD (2160p)" ${state.submitting ? "disabled" : ""}>
-            <span>جودة فائقة</span><span class="badge">4K</span>
-          </button>
-          <button type="button" class="q-fast" data-fast="720" data-flabel="HD (720p)" ${state.submitting ? "disabled" : ""}>
-            <span>جودة متوسطة</span><span class="badge">720p</span>
-          </button>
-          <button type="button" class="q-fast" data-fast="audio_mp3" data-flabel="صوت فقط (MP3)" ${state.submitting ? "disabled" : ""}>
-            <span>صوت فقط</span><span class="badge">MP3</span>
-          </button>
-        </div>
-      </div>
-
-      <button id="inspectFullBtn" type="button" class="btn btn-secondary" ${state.inspecting ? "disabled" : ""}>
-        ${state.inspecting ? "جاري فحص الجودات والترجمات..." : "فحص كل الجودات + الترجمة + قوائم التشغيل"}
-      </button>
-
-      ${inspectHtml}
-    `;
-
-    // Wire events
-    const urlInp = body.querySelector("#customUrlInput");
-    urlInp.addEventListener("input", () => {
-      state.customUrl = urlInp.value.trim();
+    children.forEach((c) => {
+      if (c) refs.sheetBody.appendChild(c);
     });
-
-    body.querySelectorAll("[data-fast]").forEach((btn) => {
-      btn.addEventListener("click", () => quickEnqueue(btn.dataset.fast, btn.dataset.flabel));
-    });
-
-    body.querySelector("#inspectFullBtn").addEventListener("click", () => inspectCurrent("auto"));
-
-    const fetchPlBtn = body.querySelector("#fetchPlBtn");
-    if (fetchPlBtn) fetchPlBtn.addEventListener("click", () => inspectCurrent("playlist"));
-
-    body.querySelectorAll("[data-qid]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.selectedQuality = btn.dataset.qid;
-        state.selectedQualityLabel = btn.dataset.qlabel;
-        renderDrawerBody();
-      });
-    });
-
-    body.querySelectorAll("[data-sm]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.subMode = btn.dataset.sm;
-        if (state.subMode !== "none" && state.selectedSubs.size === 0 && state.media && (state.media.subtitles || []).length) {
-          const ar = state.media.subtitles.find((s) => s.code === "ar" || s.code.startsWith("ar-"));
-          const pick = ar || state.media.subtitles[0];
-          state.selectedSubs.add(`${pick.code}|${pick.auto ? "1" : "0"}`);
-        }
-        renderDrawerBody();
-      });
-    });
-
-    body.querySelectorAll("[data-sub]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const k = btn.dataset.sub;
-        if (state.selectedSubs.has(k)) state.selectedSubs.delete(k);
-        else state.selectedSubs.add(k);
-        renderDrawerBody();
-      });
-    });
-
-    body.querySelectorAll("input[data-pl]").forEach((cb) => {
-      cb.addEventListener("change", () => {
-        const idx = parseInt(cb.dataset.pl, 10);
-        if (cb.checked) state.selectedPlaylist.add(idx);
-        else state.selectedPlaylist.delete(idx);
-        renderDrawerBody();
-      });
-    });
-
-    const plAll = body.querySelector("#plAllBtn");
-    if (plAll) {
-      plAll.addEventListener("click", () => {
-        state.selectedPlaylist = new Set(((state.media && state.media.entries) || []).map((e) => e.index));
-        renderDrawerBody();
-      });
-    }
-    const plNone = body.querySelector("#plNoneBtn");
-    if (plNone) {
-      plNone.addEventListener("click", () => {
-        state.selectedPlaylist.clear();
-        renderDrawerBody();
-      });
-    }
-
-    const startBtn = body.querySelector("#startCustomDlBtn");
-    if (startBtn) startBtn.addEventListener("click", submitInspectedDownload);
   }
 
-  // Handle SPA navigation (YouTube mobile/desktop, TikTok, X, etc.) & dynamic <video> insertion
+  // Handle SPA navigation & dynamic <video> insertion
   let lastHref = window.location.href;
   setInterval(() => {
     if (window.location.href !== lastHref) {
       lastHref = window.location.href;
       state.dismissedForUrl = "";
+      updateFabVisibility();
+    } else if (hostEl && document.documentElement && !document.documentElement.contains(hostEl)) {
+      state.mounted = false;
       updateFabVisibility();
     }
   }, 900);
@@ -1028,16 +1170,17 @@
   });
 
   let mutTimer = null;
-  const observer = new MutationObserver(() => {
-    if (mutTimer) return;
-    mutTimer = setTimeout(() => {
-      mutTimer = null;
-      updateFabVisibility();
-    }, 1200);
-  });
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  if (document.documentElement) {
+    const observer = new MutationObserver(() => {
+      if (mutTimer) return;
+      mutTimer = setTimeout(() => {
+        mutTimer = null;
+        updateFabVisibility();
+      }, 1200);
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+  }
 
-  // Allow extension toolbar popup / shortcut to open the drawer on ANY website
   window.addEventListener("NAZZIL_TOGGLE_DRAWER", () => {
     if (state.drawerOpen) closeDrawer();
     else openDrawer();

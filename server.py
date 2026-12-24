@@ -355,10 +355,11 @@ class NazzilRequestHandler(BaseHTTPRequestHandler):
         header = f"""// ==UserScript==
 // @name         نزّل (Nazzil) — زر التنزيل السريع من المتصفح
 // @namespace    https://github.com/Mohamed-Tapl/nazzil-pwa
-// @version      1.1.0
+// @version      1.2.0
 // @description  زر تنزيل عائم داخل يوتيوب وأي موقع فيديو للتنزيل حتى 4K وقوائم التشغيل 1×1 والترجمة عبر Termux
 // @author       Nazzil PWA
-// @match        *://*/*
+// @match        https://*/*
+// @match        http://*/*
 // @exclude      {base_url}/*
 // @exclude      http://127.0.0.1:8765/*
 // @exclude      http://localhost:8765/*
