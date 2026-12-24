@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d9488" />
+  <meta name="description" content="تطبيق نزّل PWA لتنزيل الفيديوهات حتى 4K وقوائم التشغيل فيديو تلو الآخر مع الترجمة" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>نزّل — تنزيل الفيديوهات وقوائم التشغيل</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12" />
+            <path d="m7 10 5 5 5-5" />
+            <path d="M5 20h14" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1 class="brand-title">نزّل</h1>
+          <span class="brand-sub">فيديو 4K • قوائم 1×1 • ترجمة</span>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="installBtn" class="install-btn hidden" type="button" aria-label="تثبيت التطبيق على الشاشة الرئيسية">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12" /><path d="m8 11 4 4 4-4" /><rect x="4" y="17" width="16" height="4" rx="1.5" />
+          </svg>
+          تثبيت
+        </button>
+        <span id="connDot" class="conn-dot" title="حالة الاتصال بالخادم المحلي"></span>
+        <button id="themeToggleBtn" class="icon-btn" type="button" aria-label="تبديل المظهر الفاتح والداكن">
+          <svg id="themeIcon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79Z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <!-- ==================== VIEW 1: DOWNLOAD ==================== -->
+    <section id="view-download" class="view-section active" aria-label="فحص وتنزيل رابط">
+      <div class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">أدخل رابط الفيديو أو قائمة التشغيل</h2>
+            <p class="section-desc">يدعم يوتيوب حتى 4K ومئات المواقع مع تنزيل الترجمة وقوائم التشغيل فيديو تلو الآخر.</p>
+          </div>
+        </div>
+
+        <form id="inspectForm" autocomplete="off">
+          <div class="url-box">
+            <input
+              id="urlInput"
+              class="url-input"
+              type="url"
+              inputmode="url"
+              placeholder="الصق رابط الفيديو أو قائمة التشغيل هنا..."
+              required
+            />
+            <button id="pasteBtn" class="chip-action" type="button">لصق</button>
+            <button id="clearUrlBtn" class="chip-action hidden" type="button" aria-label="مسح الرابط">✕</button>
+          </div>
+
+          <div class="form-actions">
+            <button id="inspectBtn" class="btn btn-primary btn-block" type="submit">
+              <span id="inspectSpinner" class="spinner hidden"></span>
+              <span id="inspectBtnLabel">فحص الرابط وجلب الجودات</span>
+            </button>
+          </div>
+        </form>
+
+        <div id="envWarning" class="alert-banner alert-warn hidden"></div>
+        <div id="inspectError" class="alert-banner alert-error hidden"></div>
+      </div>
+
+      <!-- Inspection Result Card -->
+      <div id="resultCard" class="card hidden">
+        <div class="media-header">
+          <div class="media-thumb-wrap">
+            <img id="mediaThumb" class="media-thumb" src="" alt="صورة مصغرة للفيديو" />
+            <span id="mediaDuration" class="media-duration hidden"></span>
+          </div>
+          <div class="media-meta">
+            <h3 id="mediaTitle" class="media-title"></h3>
+            <div id="mediaSubmeta" class="media-submeta"></div>
+          </div>
+        </div>
+
+        <div id="playlistSwitchBanner" class="alert-banner alert-info hidden">
+          <span>هذا الفيديو جزء من قائمة تشغيل. هل تريد جلب القائمة كاملة؟</span>
+          <button id="loadFullPlaylistBtn" class="btn btn-primary btn-sm" type="button">جلب القائمة</button>
+        </div>
+
+        <div id="playlistNotice" class="alert-banner alert-info hidden">
+          <span><strong>وضع التسلسل الآمن مفعّل:</strong> سيتم تنزيل فيديوهات القائمة <strong>واحداً تلو الآخر</strong> (فيديو واحد فقط في المرة) لتجنب الأخطاء وانقطاع التحميل.</span>
+        </div>
+
+        <!-- Playlist Items Picker -->
+        <div id="playlistBox" class="playlist-box hidden">
+          <div class="playlist-controls">
+            <span id="playlistCountLabel" class="field-label" style="margin:0;">الفيديوهات المحددة</span>
+            <div style="display:flex;gap:6px;">
+              <button id="selectAllBtn" class="chip-action" type="button">تحديد الكل</button>
+              <button id="deselectAllBtn" class="chip-action" type="button">إلغاء الكل</button>
+            </div>
+          </div>
+          <div id="playlistList" class="playlist-list"></div>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- Quality Selection -->
+        <div class="field-label">
+          <span>اختر الجودة المتاحة</span>
+          <span id="containerHint" class="field-hint">صيغة الإخراج</span>
+        </div>
+        <div id="qualityGrid" class="quality-grid"></div>
+
+        <!-- Container Selection -->
+        <div id="containerSection" style="margin-top:14px;">
+          <div class="field-label">
+            <span>صيغة ملف الفيديو</span>
+            <span class="field-hint">MP4 هو الأفضل لهواتف الأندرويد</span>
+          </div>
+          <div class="segmented" role="group" aria-label="صيغة الفيديو">
+            <button class="seg-btn active" type="button" data-container="mp4">MP4 (متوافق مع المعرض)</button>
+            <button class="seg-btn" type="button" data-container="mkv">MKV (مناسب لدمج الترجمة)</button>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- Subtitles Section -->
+        <div class="field-label">
+          <span>الترجمة (Subtitles)</span>
+          <span id="subCountHint" class="field-hint"></span>
+        </div>
+
+        <div class="segmented" role="group" aria-label="وضع الترجمة">
+          <button class="seg-btn active" type="button" data-sub-mode="none">بدون ترجمة</button>
+          <button class="seg-btn" type="button" data-sub-mode="separate">ملف منفصل</button>
+          <button class="seg-btn" type="button" data-sub-mode="embed">دمج بالفيديو</button>
+          <button class="seg-btn" type="button" data-sub-mode="only">الترجمة فقط</button>
+        </div>
+
+        <div id="subLangsPanel" class="sub-langs-panel hidden">
+          <div class="sub-tools">
+            <input id="subSearchInput" class="sub-search" type="search" placeholder="ابحث عن لغة (مثلاً: العربية، ar، en)..." />
+            <div class="segmented" style="grid-template-columns:1fr 1fr;width:130px;">
+              <button class="seg-btn active" type="button" data-sub-fmt="srt">SRT</button>
+              <button class="seg-btn" type="button" data-sub-fmt="vtt">VTT</button>
+            </div>
+          </div>
+          <div id="subChips" class="sub-chips"></div>
+          <p id="noSubsHint" class="section-desc hidden" style="margin-top:6px;">لم يتم العثور على ترجمات متاحة لهذا الفيديو.</p>
+        </div>
+
+        <div class="divider"></div>
+
+        <button id="startDownloadBtn" class="btn btn-primary btn-block" type="button">
+          ابدأ التنزيل
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: QUEUE ==================== -->
+    <section id="view-queue" class="view-section" aria-label="طابور التنزيل">
+      <div class="stats-strip">
+        <div class="stat-pill">
+          <div id="statActive" class="stat-num">0</div>
+          <div class="stat-lbl">قيد التنزيل</div>
+        </div>
+        <div class="stat-pill">
+          <div id="statWaiting" class="stat-num">0</div>
+          <div class="stat-lbl">في الانتظار</div>
+        </div>
+        <div class="stat-pill">
+          <div id="statCompleted" class="stat-num">0</div>
+          <div class="stat-lbl">مكتمل</div>
+        </div>
+        <div class="stat-pill">
+          <div id="statFailed" class="stat-num">0</div>
+          <div class="stat-lbl">فشل</div>
+        </div>
+      </div>
+
+      <div class="queue-toolbar">
+        <div>
+          <h2 class="section-title">طابور التنزيل التسلسلي (1×1)</h2>
+          <p id="queueStatusSub" class="section-desc">يعمل فيديو واحد فقط في المرة لضمان الاستقرار.</p>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button id="togglePauseBtn" class="btn btn-secondary btn-sm" type="button">إيقاف مؤقت</button>
+          <button id="clearFinishedBtn" class="btn btn-secondary btn-sm" type="button">مسح المكتمل</button>
+        </div>
+      </div>
+
+      <div id="queueList" class="queue-list"></div>
+    </section>
+
+    <!-- ==================== VIEW 3: FILES ==================== -->
+    <section id="view-files" class="view-section" aria-label="الملفات المحملة">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">الملفات المحمّلة</h2>
+          <p id="filesPathHint" class="section-desc"></p>
+        </div>
+        <button id="refreshFilesBtn" class="btn btn-secondary btn-sm" type="button">تحديث</button>
+      </div>
+
+      <div class="filter-row" role="group" aria-label="تصفية الملفات">
+        <button class="filter-pill active" type="button" data-file-filter="all">الكل</button>
+        <button class="filter-pill" type="button" data-file-filter="video">فيديو</button>
+        <button class="filter-pill" type="button" data-file-filter="audio">صوت</button>
+        <button class="filter-pill" type="button" data-file-filter="subtitle">ترجمة</button>
+      </div>
+
+      <div id="filesList"></div>
+    </section>
+
+    <!-- ==================== VIEW 4: SETTINGS ==================== -->
+    <section id="view-settings" class="view-section" aria-label="الإعدادات">
+      <div class="card">
+        <h2 class="section-title" style="margin-bottom:12px;">حالة المحرك والبيئة</h2>
+        <div id="diagGrid" class="diag-grid"></div>
+      </div>
+
+      <div class="card">
+        <h2 class="section-title" style="margin-bottom:14px;">إعدادات التنزيل</h2>
+        <form id="settingsForm">
+          <div class="form-group">
+            <label for="setDownloadDir">مجلد حفظ الملفات</label>
+            <input id="setDownloadDir" class="text-input ltr-input" type="text" />
+          </div>
+
+          <div class="form-group">
+            <label for="setDefaultQuality">الجودة الافتراضية</label>
+            <select id="setDefaultQuality" class="select-input">
+              <option value="2160">4K (2160p)</option>
+              <option value="1440">2K (1440p)</option>
+              <option value="1080">Full HD (1080p)</option>
+              <option value="720">HD (720p)</option>
+              <option value="480">SD (480p)</option>
+              <option value="best">أعلى جودة متاحة</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="setPlaylistDelay">فاصل زمني بين فيديوهات القائمة (بالثواني)</label>
+            <input id="setPlaylistDelay" class="text-input ltr-input" type="number" min="0" max="15" step="0.5" />
+          </div>
+
+          <div class="form-group">
+            <label for="setCookies">ملف cookies.txt (اختياري للفيديوهات المقيدة أو الخاصة)</label>
+            <textarea
+              id="setCookies"
+              class="textarea-input ltr-input"
+              rows="4"
+              placeholder="# Netscape HTTP Cookie File (اختياري — اتركه فارغاً إن لم تحتاجه)"
+            ></textarea>
+            <p id="cookiesStatusHint" class="section-desc"></p>
+          </div>
+
+          <div style="display:flex;gap:10px;">
+            <button class="btn btn-primary" type="submit" style="flex:1;">حفظ الإعدادات</button>
+            <button id="clearCookiesBtn" class="btn btn-danger-soft hidden" type="button">حذف الكوكيز</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <!-- Bottom Tab Navigation -->
+  <nav class="bottom-nav" aria-label="التنقل الرئيسي">
+    <div class="bottom-nav-inner">
+      <button class="nav-tab active" type="button" data-tab="download">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 20h14" />
+        </svg>
+        <span>تنزيل</span>
+      </button>
+
+      <button class="nav-tab" type="button" data-tab="queue">
+        <span id="queueNavBadge" class="nav-badge hidden">0</span>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 6h13" /><path d="M8 12h13" /><path d="M8 18h13" /><path d="M3 6h.01" /><path d="M3 12h.01" /><path d="M3 18h.01" />
+        </svg>
+        <span>الطابور</span>
+      </button>
+
+      <button class="nav-tab" type="button" data-tab="files">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+        </svg>
+        <span>الملفات</span>
+      </button>
+
+      <button class="nav-tab" type="button" data-tab="settings">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+        </svg>
+        <span>الإعدادات</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Inline Media Preview Modal -->
+  <div id="previewModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalTitle" class="modal-title">معاينة</h3>
+        <button id="closeModalBtn" class="icon-btn" type="button" aria-label="إغلاق">✕</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

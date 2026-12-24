@@ -1,0 +1,36 @@
+{
+  "name": "نزّل — تنزيل الفيديوهات وقوائم التشغيل",
+  "short_name": "نزّل",
+  "description": "تطبيق PWA لتنزيل الفيديوهات حتى 4K وقوائم التشغيل فيديو تلو الآخر مع الترجمة",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#111315",
+  "theme_color": "#0d9488",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "share_target": {
+    "action": "/share",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  }
+}
