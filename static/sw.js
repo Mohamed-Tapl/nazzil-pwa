@@ -1,4 +1,4 @@
-const CACHE_NAME = "nazzil-shell-v3";
+const CACHE_NAME = "nazzil-shell-v4";
 const APP_SHELL = [
   "/",
   "/index.html",

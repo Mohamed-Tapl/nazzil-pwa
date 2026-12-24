@@ -127,6 +127,45 @@ class TestNazzilCore(unittest.TestCase):
         self.assertIn("--write-subs", cmd)
         self.assertIn("vtt", cmd)
 
+    def test_inspection_cache_and_fast_download_flags(self) -> None:
+        calls = 0
+
+        def fake_run_json(url: str, *, flat_playlist: bool, no_playlist: bool, timeout: int = 45):
+            nonlocal calls
+            calls += 1
+            return {
+                "webpage_url": url,
+                "title": "Cached Speed Video",
+                "duration": 90,
+                "formats": [{"height": 1080, "vcodec": "avc1", "acodec": "mp4a", "filesize": 10_000_000}],
+                "subtitles": {"ar": [{"name": "Arabic"}]},
+            }
+
+        self.manager._run_yt_dlp_json = fake_run_json  # type: ignore[method-assign]
+        url = "https://www.youtube.com/watch?v=speed123"
+        res1 = self.manager.inspect_url(url)
+        res2 = self.manager.inspect_url(url)
+        self.assertEqual(calls, 1, "Second inspect_url call should hit instant RAM cache")
+        self.assertEqual(res1["title"], res2["title"])
+
+        cached_info = self.manager._get_fresh_info_json(url)
+        self.assertIsNotNone(cached_info)
+        assert cached_info is not None
+
+        item = QueueItem(id="fast1", url=url, title="Cached Speed Video", quality="1080")
+        with (
+            mock.patch("downloader.find_yt_dlp_cmd", return_value=["yt-dlp"]),
+            mock.patch("downloader.shutil.which", return_value="/usr/bin/ffmpeg"),
+        ):
+            cmd, _ = self.manager._build_download_command(item, info_json_path=cached_info)
+
+        self.assertIn("--force-ipv4", cmd)
+        self.assertIn("--concurrent-fragments", cmd)
+        self.assertEqual(cmd[cmd.index("--concurrent-fragments") + 1], "6")
+        self.assertIn("--http-chunk-size", cmd)
+        self.assertIn("--load-info-json", cmd)
+        self.assertNotIn(url, cmd)
+
     def test_strict_single_video_at_a_time_sequential_playlist(self) -> None:
         """Verify playlist items run strictly 1 at a time in FIFO order (max concurrency == 1)."""
         active_now = 0

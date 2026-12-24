@@ -728,6 +728,9 @@
     refs.backdrop.classList.remove("hidden");
     renderDrawerBody();
     checkServerAndQueue();
+    if (!state.media && !state.inspecting && !isFeedOnlyUrl(currentTargetUrl())) {
+      inspectCurrent("auto");
+    }
   }
 
   function closeDrawer() {
@@ -1151,13 +1154,56 @@
     });
   }
 
+  let prefetchTimer = null;
+  let lastPrefetchedUrl = "";
+
+  function applyMediaData(data) {
+    state.media = data;
+    const firstQ = (data.qualities || []).find((q) => q.id === "1080") || (data.qualities || [])[0];
+    state.selectedQuality = firstQ ? firstQ.id : "best";
+    state.selectedQualityLabel = firstQ ? firstQ.label : "أفضل جودة";
+    state.subMode = "none";
+    state.selectedSubs.clear();
+    if (data.type === "playlist") {
+      state.selectedPlaylist = new Set((data.entries || []).map((e) => e.index));
+    } else {
+      state.selectedPlaylist.clear();
+    }
+  }
+
+  function scheduleBackgroundPrefetch() {
+    clearTimeout(prefetchTimer);
+    const url = window.location.href;
+    if (!url || url === lastPrefetchedUrl || isFeedOnlyUrl(url)) return;
+    if (!isKnownVideoSite() && !pageHasMediaElement()) return;
+
+    prefetchTimer = setTimeout(async () => {
+      if (window.location.href !== url || isFeedOnlyUrl(url)) return;
+      lastPrefetchedUrl = url;
+      try {
+        const data = await apiCall("POST", "/api/inspect", { url, playlist_mode: "auto" });
+        state.online = true;
+        if (window.location.href === url && !state.media) {
+          state.lastUrl = url;
+          applyMediaData(data);
+          if (state.drawerOpen) renderDrawerBody();
+        }
+        updateHeaderStatus();
+      } catch {
+        // Silent background prefetch failure — user can still inspect manually
+      }
+    }, 350);
+  }
+
   // Handle SPA navigation & dynamic <video> insertion
   let lastHref = window.location.href;
   setInterval(() => {
     if (window.location.href !== lastHref) {
       lastHref = window.location.href;
       state.dismissedForUrl = "";
+      state.media = null;
       updateFabVisibility();
+      scheduleBackgroundPrefetch();
     } else if (hostEl && document.documentElement && !document.documentElement.contains(hostEl)) {
       state.mounted = false;
       updateFabVisibility();
@@ -1166,7 +1212,9 @@
 
   window.addEventListener("yt-navigate-finish", () => {
     state.dismissedForUrl = "";
+    if (window.location.href !== state.lastUrl) state.media = null;
     updateFabVisibility();
+    scheduleBackgroundPrefetch();
   });
 
   let mutTimer = null;
@@ -1189,5 +1237,6 @@
   updateFabVisibility();
   if (isKnownVideoSite() || pageHasMediaElement()) {
     checkServerAndQueue();
+    scheduleBackgroundPrefetch();
   }
 })();

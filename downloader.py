@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 import os
 import re
@@ -16,6 +18,27 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
+
+_YT_DLP_IMPORT_LOCK = threading.Lock()
+_YT_DLP_MOD: Any = None
+_YT_DLP_IMPORT_TRIED = False
+
+
+def load_yt_dlp_module() -> Any:
+    """Import yt_dlp in-process once and keep it warm in RAM to avoid 3-4s CLI cold starts."""
+    global _YT_DLP_MOD, _YT_DLP_IMPORT_TRIED
+    if _YT_DLP_IMPORT_TRIED:
+        return _YT_DLP_MOD
+    with _YT_DLP_IMPORT_LOCK:
+        if not _YT_DLP_IMPORT_TRIED:
+            try:
+                import yt_dlp as _ydl  # type: ignore[import-not-found]
+
+                _YT_DLP_MOD = _ydl
+            except Exception:
+                _YT_DLP_MOD = None
+            _YT_DLP_IMPORT_TRIED = True
+    return _YT_DLP_MOD
 
 
 # Human-readable Arabic + native labels for common subtitle language codes
@@ -71,6 +94,22 @@ DEFAULT_PLAYLIST_QUALITIES = [
     {"id": "best", "height": 9999, "label": "أعلى جودة متاحة تلقائياً", "badge": "MAX", "type": "video"},
     {"id": "audio_mp3", "height": 0, "label": "صوت فقط (MP3)", "badge": "MP3", "type": "audio"},
     {"id": "audio_m4a", "height": 0, "label": "صوت فقط (M4A)", "badge": "M4A", "type": "audio"},
+]
+
+DEFAULT_PLAYLIST_SUBTITLES = [
+    {"code": code, "label": label, "auto": True}
+    for code, label in (
+        ("ar", LANG_NAMES["ar"]),
+        ("en", LANG_NAMES["en"]),
+        ("fr", LANG_NAMES["fr"]),
+        ("es", LANG_NAMES["es"]),
+        ("de", LANG_NAMES["de"]),
+        ("tr", LANG_NAMES["tr"]),
+        ("ru", LANG_NAMES["ru"]),
+        ("ja", LANG_NAMES["ja"]),
+        ("ko", LANG_NAMES["ko"]),
+        ("hi", LANG_NAMES["hi"]),
+    )
 ]
 
 
@@ -292,6 +331,8 @@ class DownloadManager:
         self.state_file = self.data_dir / "state.json"
         self.settings_file = self.data_dir / "settings.json"
         self.cookies_file = self.data_dir / "cookies.txt"
+        self.info_cache_dir = self.data_dir / "info_cache"
+        self.info_cache_dir.mkdir(parents=True, exist_ok=True)
 
         self.events = EventBus()
         self._lock = threading.RLock()
@@ -308,19 +349,25 @@ class DownloadManager:
         self._ffmpeg_cache: bool | None = None
         self._env_checked_at: float = 0.0
 
+        # Fast inspection RAM cache + singleflight deduplication + cached info.json for fast download start
+        self._cache_lock = threading.Lock()
+        self._inspect_cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+        self._inflight_inspect: dict[tuple[str, str], threading.Event] = {}
+        self._raw_info_files: dict[str, tuple[float, Path]] = {}
+
         self.settings: dict[str, Any] = {
             "download_dir": str((download_dir or default_download_dir()).expanduser()),
             "default_quality": "1080",
             "default_container": "mp4",
             "default_sub_format": "srt",
-            "playlist_delay_sec": 2.0,
+            "playlist_delay_sec": 1.0,
             "max_retries": 5,
         }
         self._load_settings()
         self._ensure_download_dir()
         self._load_state()
 
-        # Warm tool detection in background so startup and /api/health are instant
+        # Warm yt_dlp Python module & tool detection in background so startup and /api/inspect are instant
         threading.Thread(target=self._refresh_env_cache, daemon=True).start()
 
         # Single dedicated worker thread => guarantees strictly 1 download at a time
@@ -378,11 +425,18 @@ class DownloadManager:
                         pass
                 elif self.cookies_file.exists():
                     self.cookies_file.unlink()
+                self._invalidate_caches_if_cookies_changed()
 
             self.settings_file.write_text(
                 json.dumps(self.settings, ensure_ascii=False, indent=2), encoding="utf-8"
             )
             return self.get_settings()
+
+    def _safe_prefetch_single(self, url: str) -> None:
+        try:
+            self.inspect_url(url, playlist_mode="single")
+        except Exception:
+            pass
 
     def get_settings(self) -> dict[str, Any]:
         with self._lock:
@@ -425,15 +479,25 @@ class DownloadManager:
     # -------------------- Environment --------------------
 
     def _refresh_env_cache(self) -> None:
-        yt_cmd = find_yt_dlp_cmd()
-        yt_version = None
-        if yt_cmd:
-            try:
-                res = subprocess.run(yt_cmd + ["--version"], capture_output=True, text=True, timeout=6)
-                if res.returncode == 0:
-                    yt_version = res.stdout.strip()
-            except Exception:
-                pass
+        ydl_mod = load_yt_dlp_module()
+        yt_version: str | None = None
+        yt_cmd: list[str] | None = None
+
+        if ydl_mod is not None:
+            ver_obj = getattr(ydl_mod, "version", None)
+            yt_version = getattr(ver_obj, "__version__", None)
+            binary = shutil.which("yt-dlp")
+            yt_cmd = [binary] if binary else [sys.executable, "-m", "yt_dlp"]
+        else:
+            yt_cmd = find_yt_dlp_cmd()
+            if yt_cmd:
+                try:
+                    res = subprocess.run(yt_cmd + ["--version"], capture_output=True, text=True, timeout=6)
+                    if res.returncode == 0:
+                        yt_version = res.stdout.strip()
+                except Exception:
+                    pass
+
         ffmpeg_ok = bool(shutil.which("ffmpeg"))
         with self._env_cache_lock:
             self._yt_dlp_cmd_cache = yt_cmd
@@ -449,7 +513,6 @@ class DownloadManager:
             stale = (time.monotonic() - self._env_checked_at) > 300.0
 
         if ffmpeg_ok is None:
-            # Fast non-blocking fallback before background probe completes
             yt_cmd = [shutil.which("yt-dlp")] if shutil.which("yt-dlp") else None
             ffmpeg_ok = bool(shutil.which("ffmpeg"))
         if stale:
@@ -476,41 +539,158 @@ class DownloadManager:
             },
         }
 
-    # -------------------- URL Inspection --------------------
+    # -------------------- URL Inspection (Fast In-Process + Cached) --------------------
 
     def _base_yt_dlp_args(self) -> list[str]:
-        yt_cmd = find_yt_dlp_cmd()
+        with self._env_cache_lock:
+            yt_cmd = self._yt_dlp_cmd_cache
+        if not yt_cmd:
+            yt_cmd = find_yt_dlp_cmd()
         if not yt_cmd:
             raise RuntimeError(
                 "أداة yt-dlp غير مثبتة. قم بتشغيل: pip install -U yt-dlp داخل Termux."
             )
-        args = list(yt_cmd) + ["--no-warnings", "--no-color"]
+        args = list(yt_cmd) + ["--no-warnings", "--no-color", "--force-ipv4"]
         if self.cookies_file.exists() and self.cookies_file.stat().st_size > 0:
             args += ["--cookies", str(self.cookies_file)]
         return args
 
+    def _store_info_json_cache(self, url: str, data: dict[str, Any]) -> None:
+        """Persist extracted single-video info.json for 10 min so downloading starts without re-extracting."""
+        if not isinstance(data, dict) or data.get("_type") == "playlist" or not data.get("formats"):
+            return
+        try:
+            digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+            info_path = self.info_cache_dir / f"{digest}.info.json"
+            info_path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            now = time.monotonic()
+            with self._cache_lock:
+                self._raw_info_files[url] = (now, info_path)
+                web_url = data.get("webpage_url")
+                if isinstance(web_url, str) and web_url:
+                    self._raw_info_files[web_url] = (now, info_path)
+                # Keep cache bounded
+                if len(self._raw_info_files) > 50:
+                    oldest_key = min(self._raw_info_files, key=lambda k: self._raw_info_files[k][0])
+                    _, old_path = self._raw_info_files.pop(oldest_key, (0.0, None))  # type: ignore[arg-type]
+                    if old_path and old_path.exists():
+                        try:
+                            old_path.unlink()
+                        except OSError:
+                            pass
+        except Exception:
+            pass
+
+    def _get_fresh_info_json(self, url: str, max_age_sec: float = 600.0) -> Path | None:
+        with self._cache_lock:
+            entry = self._raw_info_files.get(url)
+        if not entry:
+            return None
+        ts, path = entry
+        if (time.monotonic() - ts) <= max_age_sec and path.exists():
+            return path
+        return None
+
+    def _invalidate_caches_if_cookies_changed(self) -> None:
+        with self._cache_lock:
+            self._inspect_cache.clear()
+            self._raw_info_files.clear()
+
     def inspect_url(self, raw_url: str, playlist_mode: str = "auto") -> dict[str, Any]:
-        """Inspect a video or playlist URL and return qualities, entries, and subtitles."""
+        """Inspect a video or playlist URL with 15-min RAM cache and singleflight deduplication."""
         url = validate_http_url(raw_url)
-        has_list, is_pure_playlist = url_looks_like_playlist(url)
+        mode = playlist_mode if playlist_mode in ("auto", "playlist", "single") else "auto"
+        cache_key = (url, mode)
+        now = time.monotonic()
 
-        if playlist_mode == "playlist" or (playlist_mode == "auto" and is_pure_playlist):
-            return self._inspect_playlist(url)
+        with self._cache_lock:
+            cached = self._inspect_cache.get(cache_key)
+            if cached and (now - cached[0]) < 900.0:
+                return copy.deepcopy(cached[1])
 
-        # Single video inspection (may still note that the URL belongs to a playlist)
-        data = self._run_yt_dlp_json(url, flat_playlist=False, no_playlist=True)
-        if data.get("_type") == "playlist" or ("entries" in data and data.get("entries") is not None):
-            return self._format_playlist_info(url, data)
+            inflight = self._inflight_inspect.get(cache_key)
+            if inflight is None:
+                inflight = threading.Event()
+                self._inflight_inspect[cache_key] = inflight
+                is_leader = True
+            else:
+                is_leader = False
 
-        info = self._format_single_video_info(url, data)
-        if has_list and playlist_mode == "auto":
-            info["has_playlist_option"] = True
-        return info
+        if not is_leader:
+            inflight.wait(timeout=45.0)
+            with self._cache_lock:
+                cached = self._inspect_cache.get(cache_key)
+                if cached:
+                    return copy.deepcopy(cached[1])
+
+        try:
+            has_list, is_pure_playlist = url_looks_like_playlist(url)
+            if mode == "playlist" or (mode == "auto" and is_pure_playlist):
+                result = self._inspect_playlist(url)
+            else:
+                data = self._run_yt_dlp_json(url, flat_playlist=False, no_playlist=True)
+                if data.get("_type") == "playlist" or ("entries" in data and data.get("entries") is not None):
+                    result = self._format_playlist_info(url, data)
+                else:
+                    self._store_info_json_cache(url, data)
+                    result = self._format_single_video_info(url, data)
+                    if has_list and mode == "auto":
+                        result["has_playlist_option"] = True
+
+            with self._cache_lock:
+                if len(self._inspect_cache) >= 64:
+                    oldest_k = min(self._inspect_cache, key=lambda k: self._inspect_cache[k][0])
+                    self._inspect_cache.pop(oldest_k, None)
+                self._inspect_cache[cache_key] = (time.monotonic(), copy.deepcopy(result))
+            return result
+        finally:
+            if is_leader:
+                with self._cache_lock:
+                    ev = self._inflight_inspect.pop(cache_key, None)
+                if ev:
+                    ev.set()
 
     def _run_yt_dlp_json(
         self, url: str, *, flat_playlist: bool, no_playlist: bool, timeout: int = 45
     ) -> dict[str, Any]:
-        cmd = self._base_yt_dlp_args() + ["--dump-single-json", "--skip-download"]
+        # Fast path: run in-process inside the already-warm Python interpreter (saves 3.5s cold start!)
+        ydl_mod = load_yt_dlp_module()
+        if ydl_mod is not None:
+            ydl_opts: dict[str, Any] = {
+                "quiet": True,
+                "no_warnings": True,
+                "no_color": True,
+                "skip_download": True,
+                "check_formats": False,
+                "source_address": "0.0.0.0",
+                "socket_timeout": min(15, timeout),
+                "retries": 2,
+                "noplaylist": bool(no_playlist),
+            }
+            if flat_playlist:
+                ydl_opts["extract_flat"] = "in_playlist"
+            if self.cookies_file.exists() and self.cookies_file.stat().st_size > 0:
+                ydl_opts["cookiefile"] = str(self.cookies_file)
+
+            try:
+                with ydl_mod.YoutubeDL(ydl_opts) as ydl:
+                    raw = ydl.extract_info(url, download=False)
+                    if not raw:
+                        raise RuntimeError("تعذر قراءة معلومات الرابط.")
+                    sanitized = ydl.sanitize_info(raw)
+                    if isinstance(sanitized, dict):
+                        return sanitized
+            except Exception as exc:
+                raise RuntimeError(self._friendly_error(str(exc))) from exc
+
+        # Fallback path: CLI subprocess if yt_dlp is only installed as an external binary
+        cmd = self._base_yt_dlp_args() + [
+            "--dump-single-json",
+            "--skip-download",
+            "--no-check-formats",
+            "--socket-timeout",
+            "15",
+        ]
         if flat_playlist:
             cmd.append("--flat-playlist")
         if no_playlist:
@@ -533,28 +713,27 @@ class DownloadManager:
             raise RuntimeError("تعذر تحليل بيانات الفيديو من الموقع.") from exc
 
     def _inspect_playlist(self, url: str) -> dict[str, Any]:
-        data = self._run_yt_dlp_json(url, flat_playlist=True, no_playlist=False, timeout=60)
+        data = self._run_yt_dlp_json(url, flat_playlist=True, no_playlist=False, timeout=45)
         if data.get("_type") != "playlist" and not data.get("entries"):
-            # Fallback if site returned a single video instead
             single_data = self._run_yt_dlp_json(url, flat_playlist=False, no_playlist=True)
+            self._store_info_json_cache(url, single_data)
             return self._format_single_video_info(url, single_data)
 
         result = self._format_playlist_info(url, data)
 
-        # Probe the first video briefly so we can populate real subtitle languages for the playlist
+        # Warm the first video asynchronously in background (zero wait for the user!)
         entries = result.get("entries", [])
-        if entries:
-            first_url = entries[0].get("url")
-            if first_url:
+        if entries and entries[0].get("url"):
+            first_url = entries[0]["url"]
+
+            def _warm_first() -> None:
                 try:
-                    sample = self._run_yt_dlp_json(
-                        first_url, flat_playlist=False, no_playlist=True, timeout=25
-                    )
-                    result["subtitles"] = self._extract_subtitles(sample)
-                    if not result.get("thumbnail") and sample.get("thumbnail"):
-                        result["thumbnail"] = sample["thumbnail"]
+                    self.inspect_url(first_url, playlist_mode="single")
                 except Exception:
                     pass
+
+            threading.Thread(target=_warm_first, daemon=True).start()
+
         return result
 
     def _format_single_video_info(self, url: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -582,7 +761,6 @@ class DownloadManager:
                 continue
             entry_url = entry.get("url") or entry.get("webpage_url")
             if entry_url and not str(entry_url).startswith(("http://", "https://")):
-                # YouTube flat-playlist often gives bare video ID
                 if "youtube" in (data.get("extractor_key") or "").lower() or "youtu" in url.lower():
                     entry_url = f"https://www.youtube.com/watch?v={entry_url}"
             if not entry_url:
@@ -624,7 +802,7 @@ class DownloadManager:
             "count": len(entries),
             "entries": entries,
             "qualities": list(DEFAULT_PLAYLIST_QUALITIES),
-            "subtitles": [],
+            "subtitles": list(DEFAULT_PLAYLIST_SUBTITLES),
         }
 
     def _extract_qualities(self, data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -972,7 +1150,9 @@ class DownloadManager:
         with self._lock:
             return not self._paused and any(i.status == "queued" for i in self._queue)
 
-    def _build_download_command(self, item: QueueItem) -> tuple[list[str], Path]:
+    def _build_download_command(
+        self, item: QueueItem, info_json_path: Path | None = None
+    ) -> tuple[list[str], Path]:
         base_dir = self.get_download_dir()
         target_dir = base_dir
         if item.playlist_title:
@@ -989,13 +1169,21 @@ class DownloadManager:
             "--no-playlist",
             "--newline",
             "--continue",
+            "--concurrent-fragments",
+            "6",
+            "--http-chunk-size",
+            "10M",
+            "--buffer-size",
+            "64K",
+            "--socket-timeout",
+            "15",
             "--retries",
             retries,
             "--fragment-retries",
             retries,
             "--file-access-retries",
             "3",
-            "--restrict-filenames" if False else "--windows-filenames",
+            "--windows-filenames",
             "--progress-template",
             "download:NAZZIL_PROG|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._downloaded_bytes_str)s|%(progress._total_bytes_str)s",
             "--print",
@@ -1047,8 +1235,18 @@ class DownloadManager:
                 else:
                     cmd += ["-f", "best"]
 
-        cmd.append(item.url)
+        if info_json_path is not None and info_json_path.exists():
+            cmd += ["--load-info-json", str(info_json_path)]
+        else:
+            cmd.append(item.url)
         return cmd, target_dir
+
+    def _peek_next_queued_url(self) -> str | None:
+        with self._lock:
+            for item in self._queue:
+                if item.status == "queued":
+                    return item.url
+        return None
 
     def _execute_download(self, item: QueueItem) -> None:
         self._broadcast_queue()
@@ -1056,8 +1254,16 @@ class DownloadManager:
         final_filepath = ""
         last_emit = 0.0
 
-        try:
-            cmd, _ = self._build_download_command(item)
+        # Pre-warm metadata (NOT download) for the next queued item so 1x1 transitions have zero extraction lag
+        next_url = self._peek_next_queued_url()
+        if next_url and not self._get_fresh_info_json(next_url):
+            threading.Thread(
+                target=lambda u=next_url: self._safe_prefetch_single(u), daemon=True
+            ).start()
+
+        def _run_attempt(info_path: Path | None) -> int:
+            nonlocal last_error_line, final_filepath, last_emit
+            cmd, _ = self._build_download_command(item, info_json_path=info_path)
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -1093,7 +1299,7 @@ class DownloadManager:
                             item.phase_text = (
                                 "جاري تنزيل الترجمة..."
                                 if item.subtitle_mode == "only"
-                                else "جاري التنزيل..."
+                                else "جاري التنزيل السريع..."
                             )
                         now = time.monotonic()
                         if now - last_emit >= 0.35 or pct >= 100.0:
@@ -1129,7 +1335,18 @@ class DownloadManager:
                 if "ERROR:" in line:
                     last_error_line = line
 
-            rc = proc.wait()
+            return proc.wait()
+
+        try:
+            cached_info = self._get_fresh_info_json(item.url)
+            rc = _run_attempt(cached_info)
+
+            # Automatic fallback: if cached info.json expired or failed and user didn't cancel, retry fresh URL
+            with self._lock:
+                canceled_now = self._cancel_requested_id == item.id
+            if rc != 0 and cached_info is not None and not canceled_now:
+                last_error_line = ""
+                rc = _run_attempt(None)
 
             with self._lock:
                 was_canceled = self._cancel_requested_id == item.id

@@ -249,13 +249,27 @@
       input.focus();
     });
 
+    input.addEventListener("paste", () => {
+      setTimeout(() => {
+        const val = input.value.trim();
+        clearBtn.classList.toggle("hidden", !val);
+        if (/https?:\/\/\S+/i.test(val)) {
+          runInspect("auto");
+        }
+      }, 50);
+    });
+
     $("pasteBtn").addEventListener("click", async () => {
       try {
         const text = await navigator.clipboard.readText();
         if (text) {
           input.value = text.trim();
           clearBtn.classList.remove("hidden");
-          showToast("تم لصق الرابط");
+          if (/https?:\/\/\S+/i.test(input.value)) {
+            runInspect("auto");
+          } else {
+            showToast("تم لصق النص");
+          }
         } else {
           showToast("الحافظة فارغة");
         }
