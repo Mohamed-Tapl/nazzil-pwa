@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "نزّل (Nazzil) — تنزيل الفيديوهات وقوائم التشغيل",
+  "short_name": "نزّل",
+  "version": "1.1.0",
+  "description": "زر تنزيل عائم داخل يوتيوب وأي موقع فيديو للتنزيل حتى 4K وقوائم التشغيل 1×1 والترجمة عبر محرك Termux المحلي.",
+  "icons": {
+    "192": "icons/icon-192.png",
+    "512": "icons/icon-512.png"
+  },
+  "action": {
+    "default_title": "نزّل — تنزيل الفيديو الحالي",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "192": "icons/icon-192.png"
+    }
+  },
+  "permissions": [
+    "activeTab"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "exclude_matches": [
+        "http://127.0.0.1:8765/*",
+        "http://localhost:8765/*"
+      ],
+      "js": ["content.js", "nazzil_widget.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

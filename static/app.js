@@ -124,6 +124,14 @@
     document.querySelectorAll(".nav-tab").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
+    const goExtBtn = $("goExtSetupBtn");
+    if (goExtBtn) {
+      goExtBtn.addEventListener("click", () => {
+        switchTab("settings");
+        const card = $("extSetupCard");
+        if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
   }
 
   // -------------------- Health & Settings --------------------

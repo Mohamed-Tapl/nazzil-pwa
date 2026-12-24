@@ -1,4 +1,4 @@
-const CACHE_NAME = "nazzil-shell-v2";
+const CACHE_NAME = "nazzil-shell-v3";
 const APP_SHELL = [
   "/",
   "/index.html",
@@ -26,8 +26,13 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
 
-  // Never intercept API calls, SSE streams, media downloads, or cross-origin requests
-  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/") || event.request.method !== "GET") {
+  // Never intercept API calls, SSE streams, userscript installer, or cross-origin requests
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname === "/nazzil.user.js" ||
+    event.request.method !== "GET"
+  ) {
     return;
   }
 

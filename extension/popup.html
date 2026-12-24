@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>نزّل</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 310px;
+      padding: 14px;
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
+      background: #16191c;
+      color: #f1f4f6;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: #0d9488;
+      color: #fff;
+      display: grid;
+      place-items: center;
+    }
+    .status {
+      font-size: 11.5px;
+      color: #9da7b0;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ef4444;
+    }
+    .dot.ok { background: #22c55e; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 7px;
+      margin-bottom: 10px;
+    }
+    button, a.btn {
+      min-height: 38px;
+      padding: 0 11px;
+      border-radius: 10px;
+      border: 1px solid #2e353d;
+      background: #22272c;
+      color: #f1f4f6;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+    }
+    button.primary {
+      background: #0d9488;
+      border-color: #0d9488;
+      color: #fff;
+    }
+    .msg {
+      margin-top: 9px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      background: #21262b;
+      color: #99f6e4;
+      display: none;
+    }
+    .msg.err { color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <div class="head">
+    <div class="brand"><span class="icon">⬇</span><span>إضافة نزّل</span></div>
+    <div class="status"><span id="dot" class="dot"></span><span id="st">فحص...</span></div>
+  </div>
+
+  <button id="openDrawerBtn" class="primary" type="button" style="margin-bottom:9px;">
+    فتح نافذة الجودات والترجمة بالصفحة
+  </button>
+
+  <div class="grid">
+    <button type="button" data-q="1080" data-l="Full HD (1080p)">1080p فوري</button>
+    <button type="button" data-q="2160" data-l="4K (2160p)">4K فوري</button>
+    <button type="button" data-q="720" data-l="HD (720p)">720p فوري</button>
+    <button type="button" data-q="audio_mp3" data-l="صوت MP3">صوت MP3</button>
+  </div>
+
+  <a class="btn" href="http://127.0.0.1:8765" target="_blank" rel="noopener">فتح تطبيق نزّل الكامل</a>
+  <div id="msg" class="msg"></div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

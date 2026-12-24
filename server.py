@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import mimetypes
 import os
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,7 +24,9 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from downloader import DownloadManager, is_termux
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+ROOT_DIR = Path(__file__).resolve().parent
+STATIC_DIR = ROOT_DIR / "static"
+EXTENSION_DIR = ROOT_DIR / "extension"
 
 EXTRA_MIME_TYPES = {
     ".webmanifest": "application/manifest+json",
@@ -64,7 +68,34 @@ class NazzilRequestHandler(BaseHTTPRequestHandler):
     def manager(self) -> DownloadManager:
         return self.server.manager  # type: ignore[attr-defined]
 
+    def _allowed_cors_origin(self) -> str | None:
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return None
+        if re.match(r"^(chrome-extension|moz-extension)://", origin):
+            return origin
+        if re.match(r"^http://(127\.0\.0\.1|localhost)(:\d+)?$", origin):
+            return origin
+        return None
+
+    def _write_cors_headers(self) -> None:
+        allowed = self._allowed_cors_origin()
+        if allowed:
+            self.send_header("Access-Control-Allow-Origin", allowed)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Nazzil-Client")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+
     # -------------------- Routing --------------------
+
+    def do_OPTIONS(self) -> None:
+        self.close_connection = True
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self._write_cors_headers()
+        self.send_header("Content-Length", "0")
+        self.send_header("Connection", "close")
+        self.end_headers()
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -85,6 +116,10 @@ class NazzilRequestHandler(BaseHTTPRequestHandler):
             return self._serve_media_file(rel, as_attachment=as_attachment)
         if path == "/api/settings":
             return self._send_json(self.manager.get_settings())
+        if path == "/nazzil.user.js":
+            return self._serve_userscript()
+        if path == "/api/extension.zip":
+            return self._serve_extension_zip()
 
         return self._serve_static(path)
 
@@ -177,6 +212,7 @@ class NazzilRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_sse(self) -> None:
         self.send_response(HTTPStatus.OK)
+        self._write_cors_headers()
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache, no-transform")
         self.send_header("Connection", "keep-alive")
@@ -307,6 +343,119 @@ class NazzilRequestHandler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
 
+    def _serve_userscript(self) -> None:
+        widget_path = EXTENSION_DIR / "nazzil_widget.js"
+        if not widget_path.exists():
+            return self._send_error_json("ملف الإضافة غير موجود.", HTTPStatus.NOT_FOUND)
+
+        host_header = self.headers.get("Host") or "127.0.0.1:8765"
+        base_url = f"http://{host_header}"
+        widget_code = widget_path.read_text(encoding="utf-8")
+
+        header = f"""// ==UserScript==
+// @name         نزّل (Nazzil) — زر التنزيل السريع من المتصفح
+// @namespace    https://github.com/Mohamed-Tapl/nazzil-pwa
+// @version      1.1.0
+// @description  زر تنزيل عائم داخل يوتيوب وأي موقع فيديو للتنزيل حتى 4K وقوائم التشغيل 1×1 والترجمة عبر Termux
+// @author       Nazzil PWA
+// @match        *://*/*
+// @exclude      {base_url}/*
+// @exclude      http://127.0.0.1:8765/*
+// @exclude      http://localhost:8765/*
+// @icon         {base_url}/icons/icon-192.png
+// @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
+// @connect      127.0.0.1
+// @connect      localhost
+// @run-at       document-idle
+// @noframes
+// ==/UserScript==
+
+(function() {{
+  "use strict";
+  const BASE = {json.dumps(base_url)};
+  const gmReq = (typeof GM_xmlhttpRequest === "function")
+    ? GM_xmlhttpRequest
+    : (typeof GM !== "undefined" && typeof GM.xmlHttpRequest === "function" ? GM.xmlHttpRequest.bind(GM) : null);
+
+  window.__NAZZIL_BASE_URL__ = BASE;
+  window.__NAZZIL_TRANSPORT__ = function(method, path, body) {{
+    return new Promise((resolve, reject) => {{
+      if (!gmReq) {{
+        fetch(BASE + path, {{
+          method: method || "GET",
+          headers: {{ "Content-Type": "application/json", "X-Nazzil-Client": "userscript" }},
+          body: body ? JSON.stringify(body) : undefined
+        }})
+          .then(async (r) => {{
+            const d = await r.json().catch(() => ({{}}));
+            if (!r.ok) reject(new Error(d.error || ("HTTP " + r.status)));
+            else resolve(d);
+          }})
+          .catch(() => reject(new Error("تأكد من تشغيل أمر nazzil داخل Termux في الخلفية.")));
+        return;
+      }}
+      gmReq({{
+        method: method || "GET",
+        url: BASE + path,
+        headers: {{ "Content-Type": "application/json", "X-Nazzil-Client": "userscript" }},
+        data: body ? JSON.stringify(body) : undefined,
+        timeout: 65000,
+        onload: function(res) {{
+          let data = {{}};
+          try {{ data = JSON.parse(res.responseText || "{{}}"); }} catch (_e) {{}}
+          if (res.status >= 200 && res.status < 300) {{
+            resolve(data);
+          }} else {{
+            reject(new Error(data.error || ("خطأ من الخادم (" + res.status + ")")));
+          }}
+        }},
+        onerror: function() {{
+          reject(new Error("تعذر الاتصال بـ نزّل. افتح Termux وشغّل أمر: nazzil"));
+        }},
+        ontimeout: function() {{
+          reject(new Error("انتهت مهلة الاتصال بالخادم المحلي."));
+        }}
+      }});
+    }});
+  }};
+}})();
+
+"""
+        payload = (header + widget_code).encode("utf-8")
+        self.close_connection = True
+        self.send_response(HTTPStatus.OK)
+        self._write_cors_headers()
+        self.send_header("Content-Type", "text/javascript; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _serve_extension_zip(self) -> None:
+        if not EXTENSION_DIR.exists():
+            return self._send_error_json("مجلد الإضافة غير موجود.", HTTPStatus.NOT_FOUND)
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for file_path in sorted(EXTENSION_DIR.rglob("*")):
+                if file_path.is_file():
+                    arcname = str(file_path.relative_to(EXTENSION_DIR)).replace("\\", "/")
+                    zf.write(file_path, arcname=arcname)
+
+        data = buf.getvalue()
+        self.close_connection = True
+        self.send_response(HTTPStatus.OK)
+        self._write_cors_headers()
+        self.send_header("Content-Type", "application/zip")
+        self.send_header("Content-Disposition", 'attachment; filename="nazzil-extension.zip"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(data)
+
     # -------------------- Helpers --------------------
 
     def _read_json_body(self) -> dict[str, Any]:
@@ -328,6 +477,7 @@ class NazzilRequestHandler(BaseHTTPRequestHandler):
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.close_connection = True
         self.send_response(status)
+        self._write_cors_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")

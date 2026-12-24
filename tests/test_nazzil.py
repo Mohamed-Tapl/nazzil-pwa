@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
@@ -255,6 +257,59 @@ class TestNazzilServerHTTP(unittest.TestCase):
         with self.assertRaises(HTTPError) as ctx:
             urlopen(f"{self.base}/api/files/download?path=../data/state.json")
         self.assertEqual(ctx.exception.code, 403)
+
+    def test_browser_extension_userscript_zip_and_cors(self) -> None:
+        # 1. Userscript endpoint
+        with urlopen(f"{self.base}/nazzil.user.js") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("javascript", resp.headers.get("Content-Type", ""))
+            code = resp.read().decode("utf-8")
+            self.assertIn("// ==UserScript==", code)
+            self.assertIn("@grant        GM_xmlhttpRequest", code)
+            self.assertIn("nazzil-ext-root", code)
+
+        # 2. Extension ZIP endpoint
+        with urlopen(f"{self.base}/api/extension.zip") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Type"), "application/zip")
+            raw_zip = resp.read()
+        with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
+            names = set(zf.namelist())
+            self.assertTrue(
+                {
+                    "manifest.json",
+                    "background.js",
+                    "content.js",
+                    "nazzil_widget.js",
+                    "popup.html",
+                    "popup.js",
+                    "icons/icon-192.png",
+                }.issubset(names)
+            )
+            ext_manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            self.assertEqual(ext_manifest["manifest_version"], 3)
+
+        # 3. Safe CORS: allow extension origins, reject arbitrary untrusted web origins
+        ext_opt = Request(
+            f"{self.base}/api/health",
+            headers={"Origin": "chrome-extension://abcdefghijklmnop"},
+            method="OPTIONS",
+        )
+        with urlopen(ext_opt) as resp:
+            self.assertEqual(resp.status, 204)
+            self.assertEqual(
+                resp.headers.get("Access-Control-Allow-Origin"),
+                "chrome-extension://abcdefghijklmnop",
+            )
+
+        untrusted_opt = Request(
+            f"{self.base}/api/health",
+            headers={"Origin": "https://untrusted.example.com"},
+            method="OPTIONS",
+        )
+        with urlopen(untrusted_opt) as resp:
+            self.assertEqual(resp.status, 204)
+            self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
 
 
 if __name__ == "__main__":

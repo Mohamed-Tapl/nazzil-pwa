@@ -82,6 +82,11 @@
 
         <div id="envWarning" class="alert-banner alert-warn hidden"></div>
         <div id="inspectError" class="alert-banner alert-error hidden"></div>
+
+        <div id="extPromoBanner" class="alert-banner alert-info" style="align-items:center;">
+          <span><strong>بدون نسخ روابط:</strong> أضف زر <strong>«⬇ نزّل»</strong> العائم داخل يوتيوب وأي موقع فيديو!</span>
+          <button id="goExtSetupBtn" class="btn btn-primary btn-sm" type="button" style="flex-shrink:0;">تثبيت الإضافة</button>
+        </div>
       </div>
 
       <!-- Inspection Result Card -->
@@ -231,6 +236,34 @@
 
     <!-- ==================== VIEW 4: SETTINGS ==================== -->
     <section id="view-settings" class="view-section" aria-label="الإعدادات">
+      <div id="extSetupCard" class="card">
+        <h2 class="section-title" style="margin-bottom:6px;">إضافة المتصفح — زر «⬇ نزّل» العائم</h2>
+        <p class="section-desc" style="margin-bottom:12px;">
+          تظهر لك كبسولة عائمة داخل يوتيوب وأي موقع فيديو للتنزيل الفوري حتى 4K مع قوائم التشغيل (1×1) والترجمة بدون مغادرة الصفحة.
+        </p>
+
+        <div style="padding:12px;border-radius:12px;background:var(--surface-subtle);margin-bottom:10px;">
+          <div style="font-weight:700;font-size:0.9rem;margin-bottom:4px;">الطريقة الأسهل على الهاتف (متصفح Firefox أو Edge)</div>
+          <ol style="margin:6px 0 10px;padding-inline-start:18px;font-size:0.83rem;color:var(--text-muted);line-height:1.65;">
+            <li>من متصفح <strong>Firefox</strong> للأندرويد افتح القائمة (⋮) ← <strong>الإضافات (Add-ons)</strong> وثبّت <strong>Tampermonkey</strong> أو <strong>Violentmonkey</strong>.</li>
+            <li>افتح <code>http://127.0.0.1:8765</code> داخل Firefox واضغط الزر التالي ثم اضغط <strong>Install / تثبيت</strong>:</li>
+          </ol>
+          <a class="btn btn-primary btn-block" href="/nazzil.user.js" style="text-decoration:none;">
+            تثبيت الإضافة بضغطة واحدة (Firefox / Edge)
+          </a>
+        </div>
+
+        <div style="padding:12px;border-radius:12px;background:var(--surface-subtle);">
+          <div style="font-weight:700;font-size:0.9rem;margin-bottom:4px;">لمتصفحات الإضافات الكاملة (Kiwi / Lemur / Mises / الكمبيوتر)</div>
+          <p class="section-desc" style="margin-bottom:10px;">
+            حمّل ملف الإضافة الجاهز، ثم افتح صفحة الإضافات (<code>chrome://extensions</code>) وفعّل وضع المطور واختر <strong>+ (from .zip)</strong>:
+          </p>
+          <a class="btn btn-secondary btn-block" href="/api/extension.zip" style="text-decoration:none;">
+            تنزيل ملف الإضافة الجاهز (nazzil-extension.zip)
+          </a>
+        </div>
+      </div>
+
       <div class="card">
         <h2 class="section-title" style="margin-bottom:12px;">حالة المحرك والبيئة</h2>
         <div id="diagGrid" class="diag-grid"></div>
