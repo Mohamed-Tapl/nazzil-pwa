@@ -14,8 +14,10 @@ if [[ -n "${TERMUX_VERSION:-}" || "${PREFIX:-}" == /data/data/com.termux* || -d 
 fi
 
 if [[ "$IS_TERMUX" -eq 1 ]]; then
-  echo "[1/4] تحديث الحزم وتثبيت Python و FFmpeg و Git..."
+  echo "[1/4] تحديث حزم Termux وتثبيت Python و FFmpeg و Git..."
   pkg update -y
+  pkg upgrade -y -o Dpkg::Options::="--force-confnew"
+  dpkg --configure -a || true
   pkg install -y python ffmpeg git
 else
   echo "[1/4] التحقق من المتطلبات..."
